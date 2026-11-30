@@ -18,7 +18,7 @@ def convertBytesToVCCInt(rawVcc: bytearray) -> float :
 def convertBytesToADCVal(rawADC: bytearray) -> float:
     return int.from_bytes(rawADC,'big') / 4096 * 3.3
 
-def decode(packet: bytearray, precision: int = 2):
+def decode66(packet: bytearray, precision: int = 2):
     """ Housekeeping Packet Format:
         8 Bytes FSW UTC Time
         4 Bytes FPGA Counter Time
@@ -79,6 +79,60 @@ def decode(packet: bytearray, precision: int = 2):
     hk_data = [fswtime,fpgatime,fpgatemp,fpgaVCCInt,SecVolt,HVMon,L0Temp,L1Temp,L2Temp,HVtemp,
                L0Current,L1Current,L2Current,L0Frames,L0Idle,L0Wrong,L1Frames,L1Idle,L1Wrong,L2Frames,L2Idle,L2Wrong,L0Status,L1Status,L2Status,bufferSize]
     return hk_data
+
+def decode(packet: bytearray, precision: int = 2):
+    """ Housekeeping Packet Format:
+        8 Bytes FSW UTC Time
+        4 Bytes FPGA Counter Time
+        18 Bytes ADC: 2 Sync Bytes (\x10\x10) + 2 Bytes per 8 Channels
+        14 Bytes FPGA: 2 Sync Bytes (\x0c\x0c) + 3 FPGA Temp Reads + 3 FPGA VCC Reads
+        2 Bytes containing bufferSize (Note, may want to eventually convert to occupancy rather than raw)
+        0x to 3x: 14 Bytes FPGA Counter: 2 Bytes Layer ID (e.g. Layer 2 = \x02\x02), 4 Bytes each Frame, Idle, Wronglength Counter
+        3 Bytes Layer Status Counters: L0, L1, L2
+        2 Bytes of HV Board temp from BB ADC"""
+    fswtime = datetime.fromtimestamp(struct.unpack('d',packet[0:8])[0],tz=timezone.utc)#.strftime("%Y-%m-%d %H:%M:%S")
+    fpgatime = int.from_bytes(packet[8:12],'little')
+    
+    ADCvalues = [convertBytesToADCVal(packet[14:30][i : i + 2]) for i in range(0,16,2)]
+    L0Temp = ADCvalues[3] # missing calibration
+    L1Temp = ADCvalues[2] # missing calibration
+    L2Temp = ADCvalues[1] # missing calibration
+    SecVolt = ADCvalues[0] * 2. 
+    HVMon = ADCvalues[7] / 0.0125
+    L0Current = ADCvalues[4] / 10.
+    L1Current = ADCvalues[5] / 10.
+    L2Current = ADCvalues[6] / 10.
+
+    fpgatemp = np.round(np.mean([convertBytestoTemperature(packet[32:38][i : i + 2]) for i in range(0, 6, 2)]),precision).item()
+    fpgaVCCInt = np.round(np.mean([convertBytesToVCCInt(packet[38:44][i : i + 2]) for i in range(0, 6, 2)]),precision).item()
+
+    bufferBytes = packet[44:46]
+    bufferSize = int.from_bytes(bufferBytes,'little')
+
+    counterBytes = packet[46:60]
+    layerinfo = [counterBytes[i:i+14] for i in range(0,len(counterBytes),14)]
+    L0Frames = L0Idle = L0Wrong = 0
+    L1Frames = L1Idle = L1Wrong = 0
+    L2Frames = L2Idle = L2Wrong = 0
+
+    for l in layerinfo:
+        if l[0] == 0:
+            L0Frames = int.from_bytes(l[2:5],'little')
+            L0Idle = int.from_bytes(l[6:9],'little')
+            L0Wrong = int.from_bytes(l[10:13],'little')
+        elif l[0] == 1:
+            L1Frames = int.from_bytes(l[2:5],'little')
+            L1Idle = int.from_bytes(l[6:9],'little')
+            L1Wrong = int.from_bytes(l[10:13],'little')
+        elif l[0] == 2:
+            L2Frames = int.from_bytes(l[2:5],'little')
+            L2Idle = int.from_bytes(l[6:9],'little')
+            L2Wrong = int.from_bytes(l[10:13],'little')
+
+    hk_data = [fswtime,fpgatime,fpgatemp,fpgaVCCInt,SecVolt,HVMon,L0Temp,L1Temp,L2Temp,
+               L0Current,L1Current,L2Current,L0Frames,L0Idle,L0Wrong,L1Frames,L1Idle,L1Wrong,L2Frames,L2Idle,L2Wrong]
+    return hk_data
+
 
 def identify_index(data):
     """Use pre-defined sync bytes to identify and extract housekeeping indexes"""

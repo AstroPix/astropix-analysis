@@ -245,9 +245,9 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description='Offline Quadchip Decoder')
     parser.add_argument('-n', '--name', required=True,
-                    help='Name of input .log file')
-    parser.add_argument('-b','--bin', required=False, type=bool, default=False,
-                        help='True if using a binary file as the input, default false for .log file as input')
+                    help='Name of input file')
+    parser.add_argument('-b','--bin', required=False, type=bool, default=True,
+                        help='True if using a binary file as the input, False for .log file as input (default=True)')
 
 
     parser.add_argument
